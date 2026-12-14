@@ -489,14 +489,15 @@ export function probeHost(host, options = {}) {
   if (cached && now - cached.at < cacheMs) return cached.promise;
   const entry = { at: now, promise: null };
   entry.promise = (async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    timer.unref?.();
+    // `AbortSignal.timeout` instead of a hand-rolled controller + timer: the
+    // same deadline, no unref bookkeeping, and a signal that is typed by the
+    // platform rather than by whichever AbortController the type env picked.
+    const signal = AbortSignal.timeout(timeoutMs);
     // Held only around the request itself, and cleared in `finally`, so a socket
     // the run opens afterwards is not mislabelled as the probe's.
     probeWindow = entry;
     try {
-      await fetch(host, { method: "HEAD", signal: controller.signal, redirect: "manual" });
+      await fetch(host, { method: "HEAD", signal, redirect: "manual" });
       return { reachable: true };
     } catch (err) {
       // An abort means the probe timed out: the packets left and nothing came
@@ -504,10 +505,11 @@ export function probeHost(host, options = {}) {
       // failure is the same verdict reached sooner.
       return {
         reachable: false,
-        error: err?.name === "AbortError" ? `no answer in ${timeoutMs / 1000}s` : err?.message || "unreachable",
+        // `AbortSignal.timeout` rejects with a `TimeoutError` DOMException, not
+        // an `AbortError`, so the deadline has to be recognised by its own name.
+        error: err?.name === "TimeoutError" || err?.name === "AbortError" ? `no answer in ${timeoutMs / 1000}s` : err?.message || "unreachable",
       };
     } finally {
-      clearTimeout(timer);
       probeWindow = null;
     }
   })();

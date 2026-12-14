@@ -156,6 +156,12 @@
       </header>
 
       <div id="transcript-wrap">
+        <!-- What the SDK reported while building this session: a broken
+             models.json, an extension that threw while loading, a restored
+             model that is gone. Its own row above the transcript because the
+             failure it describes is otherwise silent — an empty model picker
+             or an absent extension reads as a session that just does nothing. -->
+        <div id="problems-bar" class="hidden" role="status" aria-live="polite"></div>
         <div id="transcript" tabindex="0"></div>
         <!-- A session with no turns yet. Without this the first screen was two
              metadata chips over an empty field: nothing named the workspace,
@@ -344,9 +350,10 @@
   <div id="resources-overlay" class="hidden">
     <div id="resources-dialog" role="dialog" aria-modal="true" aria-labelledby="res-title">
       <div class="res-head">
-        <span id="res-title">Models, skills, MCP servers and processes</span>
+        <span id="res-title">Models, tools, skills, MCP servers and processes</span>
         <div id="res-tabs" class="res-tabs" role="tablist" aria-label="What to list">
           <button id="res-tab-models" class="active" role="tab" aria-selected="true">Models</button>
+          <button id="res-tab-tools" role="tab" aria-selected="false">Tools</button>
           <button id="res-tab-skills" role="tab" aria-selected="false">Skills</button>
           <button id="res-tab-mcps" role="tab" aria-selected="false">MCPs</button>
           <button id="res-tab-processes" role="tab" aria-selected="false">Processes</button>

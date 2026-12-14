@@ -1966,6 +1966,42 @@ button:disabled { opacity: 0.4; cursor: default; transform: none; }
    what happened, that the transcript on screen is still readable, and that a
    retry exists. Tinted rather than filled: the text is what matters, and a
    solid red block above the input competes with the conversation. */
+/* What the SDK reported while building the session (broken models.json,
+   extension that threw on load, restored model that is gone). Sits above the
+   transcript rather than in the composer dock: it describes what this session
+   cannot do, not the state of the connection, and it stays put while the reader
+   scrolls. Warning and error differ in weight, not in placement — both are
+   something the reader has to decide about. */
+#problems-bar {
+  margin: 8px 16px 0; padding: 8px 12px;
+  font-size: 12px; line-height: 1.5;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  border: 1px solid var(--warning); border-left-width: 3px;
+  background: var(--warning-tint);
+  max-height: 30vh; overflow-y: auto;
+}
+#problems-bar.error {
+  border-color: var(--danger);
+  background: var(--danger-tint);
+}
+#problems-bar .problems-head { margin-bottom: 4px; }
+#problems-bar .problems-head strong { font-weight: 600; }
+#problems-bar .problems-list { display: flex; flex-direction: column; gap: 3px; }
+#problems-bar .problem-row {
+  display: flex; gap: 8px; align-items: baseline;
+  min-width: 0;
+}
+#problems-bar .problem-source {
+  flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--text-3); min-width: 62px;
+}
+#problems-bar .problem-text {
+  min-width: 0; overflow-wrap: anywhere; color: var(--text-2);
+  white-space: pre-wrap;
+}
+#problems-bar .problems-dismiss { margin-top: 6px; }
+
 .conn-banner {
   display: flex; align-items: center; gap: 8px;
   margin: 8px 16px 0; padding: 7px 12px;

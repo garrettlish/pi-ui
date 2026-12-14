@@ -18,7 +18,7 @@
  * CSRF). Binding elsewhere, or --allow-remote, turns those guards off.
  */
 import http from "node:http";
-import { spawn, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFileSync, createReadStream } from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -27,7 +27,7 @@ import readline from "node:readline";
 import zlib from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { loadSdk } from "./sdk/load.js";
+import { loadSdk, agentDir } from "./sdk/load.js";
 import { SessionHost } from "./sdk/host.js";
 import { watchWire } from "./sdk/wire.js";
 
@@ -287,6 +287,11 @@ async function openSession({ client, sessionFile, cwd }) {
       }
       session.sendQueueSnapshot(attached.res);
       sendProcessSnapshot(session, attached.res);
+      // Problems the SDK reported when this session was built (a broken
+      // models.json, an extension that threw while loading, a restored model
+      // that is gone). Sent on attach because the session was constructed
+      // before this response existed, so broadcasting then would reach no tab.
+      session.reportProblems();
       // A dialog raised during extension bind (session_start) or while this tab
       // was showing another session reached no tab. Replay it now, or the
       // extension stays blocked with nothing on screen to answer.
@@ -314,7 +319,11 @@ setInterval(sweepLeftovers, 5000).unref();
 // "provider/id" or bare "id"; optional ":level" and "@context" suffixes ignored)
 // ---------------------------------------------------------------------------
 
-const PI_SETTINGS_FILE = path.join(os.homedir(), ".pi", "agent", "settings.json");
+// The settings file lives in the same agent dir the SDK is resolved from, so
+// `PI_CODING_AGENT_DIR` selects one profile for both. Reading `~/.pi/agent`
+// unconditionally would filter the model list with one profile's `enabledModels`
+// while the agent itself runs under another.
+const PI_SETTINGS_FILE = path.join(agentDir(), "settings.json");
 
 function readPiSettings() {
   try {
@@ -565,46 +574,43 @@ const MCP_LIST_TIMEOUT_MS = 20000;
  *  uses the workspace of the session the panel is describing. */
 function runPiMcpList(cwd = CWD) {
   return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
-    let child;
-    try {
-      child = spawn(PI_BIN, ["mcp", "list", "--json"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
-    } catch (err) {
-      resolve({ servers: [], errors: [{ message: err.message }], unavailable: true });
-      return;
-    }
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-    }, MCP_LIST_TIMEOUT_MS);
-    child.stdout.on("data", (c) => {
-      stdout += c.toString("utf8");
-      if (stdout.length > 4 * 1024 * 1024) child.kill("SIGKILL"); // a wedged server must not grow this forever
-    });
-    child.stderr.on("data", (c) => {
-      stderr = (stderr + c.toString("utf8")).slice(-4000);
-    });
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      resolve({ servers: [], errors: [{ message: err.message }], unavailable: true });
-    });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      try {
-        const parsed = JSON.parse(stdout);
-        resolve({
-          servers: Array.isArray(parsed.servers) ? parsed.servers : [],
-          errors: Array.isArray(parsed.errors) ? parsed.errors : [],
-          note: parsed.note,
-        });
-      } catch {
-        resolve({
-          servers: [],
-          errors: [{ message: `${signal ? `pi mcp list was killed (${signal})` : `pi mcp list exited ${code}`}${stderr ? `: ${stderr.trim()}` : ""}` }],
-          unavailable: true,
-        });
+    // `execFile` rather than `spawn` + manual stream plumbing: it bounds the
+    // output (`maxBuffer` is the same 4 MB the manual accumulation enforced),
+    // enforces the timeout, and hands back the exit code, the signal and the
+    // stderr tail in one callback — so there are no listeners to wire and no
+    // partially collected buffer to reason about.
+    //
+    // The exit code still is not the test: a disconnected server makes pi exit
+    // 1 while printing valid JSON, so parseable stdout is the success case and
+    // the code/signal only explain a failure.
+    execFile(
+      PI_BIN,
+      ["mcp", "list", "--json"],
+      /** @type {import("node:child_process").ExecFileOptions & { stdio: ["ignore", "pipe", "pipe"] }} */
+      ({ cwd, encoding: "utf8", timeout: MCP_LIST_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "pipe"] }),
+      (err, stdout, stderr) => {
+        try {
+          // `encoding: "utf8"` makes this a string at runtime; the hand-written
+          // options type above also admits the Buffer overload, so coerce.
+          const parsed = JSON.parse(String(stdout ?? ""));
+          resolve({
+            servers: Array.isArray(parsed.servers) ? parsed.servers : [],
+            errors: Array.isArray(parsed.errors) ? parsed.errors : [],
+            note: parsed.note,
+          });
+        } catch {
+          // A missing binary, a timeout, or output that is not JSON. `err`
+          // carries the reason; `killed`/`signal` distinguish the timeout from
+          // an ordinary non-zero exit.
+          const tail = String(stderr || "").trim().slice(-4000);
+          let why = "pi mcp list printed no JSON";
+          if (err) {
+            why = err.killed ? `pi mcp list timed out after ${MCP_LIST_TIMEOUT_MS / 1000}s` : err.message;
+          }
+          resolve({ servers: [], errors: [{ message: `${why}${tail ? `: ${tail}` : ""}` }], unavailable: true });
+        }
       }
-    });
+    );
   });
 }
 
@@ -1398,7 +1404,9 @@ function pdfObjects(buf, budget) {
   const objects = new Map();
   const re = /(\d+)\s+\d+\s+obj\b/g;
   let m;
-  while (objects.size < ATTACH_PDF_OBJECTS_MAX && (m = re.exec(text))) {
+  while (objects.size < ATTACH_PDF_OBJECTS_MAX) {
+    m = re.exec(text);
+    if (!m) break;
     const num = Number(m[1]);
     const at = re.lastIndex;
     const end = text.indexOf("endobj", at);
@@ -1476,7 +1484,9 @@ function pdfCMapOf(data) {
         const base = parseInt(range[3].slice(0, 4), 16);
         for (let code = lo; code <= hi && code - lo < 65536; code++) map.set(code, String.fromCharCode(base + code - lo));
       } else if (range[4]) {
-        [...range[4].matchAll(/<([0-9a-fA-F]+)>/g)].forEach((item, i) => map.set(lo + i, utf16(item[1])));
+        [...range[4].matchAll(/<([0-9a-fA-F]+)>/g)].forEach((item, i) => {
+          map.set(lo + i, utf16(item[1]));
+        });
       }
     }
   }
@@ -2286,7 +2296,25 @@ const server = http.createServer(async (req, res) => {
       // grants nothing new; without a client the server's own cwd is used.
       const session = sessionHost?.sessionForClient(url.searchParams.get("client") || "");
       const out = await runPiMcpList(session?.cwd || CWD);
-      sendJson(res, 200, out);
+      // `pi mcp list` runs as its own process, so it cannot see servers an
+      // extension registered with `pi.registerMcpServer()` inside the live
+      // session. Those arrive on `mcp_servers_change`; list them alongside and
+      // let the subprocess's entry win on a name collision, because that one
+      // also carries connection state, tools and errors.
+      const known = new Set((out.servers || []).map((s) => s && s.name));
+      const extra = (session?.registeredMcp || [])
+        .filter((s) => s && s.name && !known.has(s.name))
+        .map((s) => ({
+          name: s.name,
+          scope: "extension",
+          exposure: s.config?.exposure ?? "codemode",
+          transport: s.config?.url || s.config?.command || "",
+          source: s.extensionPath ? "registered by an extension" : "extension",
+          state: "registered",
+          enabled: s.config?.enabled !== false,
+          tools: [],
+        }));
+      sendJson(res, 200, extra.length ? { ...out, servers: [...(out.servers || []), ...extra] } : out);
       return;
     }
 

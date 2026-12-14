@@ -22,7 +22,28 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const PORT = Number(process.env.SMOKE_PORT || 3300 + Math.floor(Math.random() * 400));
+const PORT = Number(process.env.SMOKE_PORT || smokePort());
+
+/** A port in 3300..3699 that the test's own fetch can actually reach.
+ *
+ *  Node's fetch (undici) refuses a fixed set of "bad ports" outright with
+ *  `bad port` before any socket is opened — 3659 is one of them and falls inside
+ *  the range this test used to pick from at random, so roughly 1 run in 400
+ *  died with an uncaught `fetch failed` that had nothing to do with the code
+ *  under test. Pinning a range that excludes the blocked ports is what makes
+ *  `npm test` deterministic; `SMOKE_PORT` still overrides it for a caller who
+ *  wants a specific one. */
+function smokePort() {
+  // 3659 is the only blocked port in 3300..3699 on current Node; skip the
+  // whole neighbourhood rather than hard-code a single number, so a future
+  // addition to undici's list cannot reintroduce the flake.
+  const blocked = new Set([3659]);
+  for (let tries = 0; tries < 50; tries++) {
+    const p = 3300 + Math.floor(Math.random() * 400);
+    if (!blocked.has(p)) return p;
+  }
+  return 3399;
+}
 const BASE = `http://127.0.0.1:${PORT}`;
 
 // A throwaway session directory keeps /api/sessions and /api/search
@@ -847,6 +868,84 @@ async function workspaceIsolationChecks() {
   // print "all smoke checks passed" and then hang instead of exiting — which is
   // what made this file look like it needed a manual kill.
   await host.disposeAll();
+}
+
+/** What the SDK reports while building a session has to reach the browser.
+ *
+ *  Since 1.7 the SDK returns `diagnostics` / `extensionsResult.errors` /
+ *  `modelFallbackMessage` to the host instead of printing them, which makes the
+ *  host the only place they can reach a reader. Dropping them is not cosmetic:
+ *  an invalid `models.json` yields an empty model picker and an extension that
+ *  throws while loading is silently absent, so the session looks healthy and
+ *  does nothing. Measured before this existed: `contextWindow: "32000"`
+ *  produced `{"models": []}` and a clean 200.
+ *
+ *  Checked directly against `sessionProblems` rather than by booting a server
+ *  with a broken config: the classification is the behaviour that regressed, and
+ *  a unit check pins each of the three sources it folds together. */
+async function sessionProblemsChecks() {
+  const { sessionProblems } = await import(path.join(ROOT, "sdk", "host.js"));
+  const clean = sessionProblems({ services: { diagnostics: [] }, diagnostics: [] });
+  check("a healthy session reports no problems", clean.length === 0, JSON.stringify(clean));
+
+  const invalidModels = sessionProblems({
+    services: {
+      diagnostics: [
+        { type: "warning", message: "models.json error: providers.demo.models.0.contextWindow: must be number" },
+      ],
+    },
+  });
+  check(
+    "an invalid models.json becomes a visible settings warning",
+    invalidModels.length === 1 && invalidModels[0].source === "settings" && /contextWindow/.test(invalidModels[0].message),
+    JSON.stringify(invalidModels)
+  );
+  check(
+    "a diagnostic is labelled by severity, not dropped or promoted",
+    invalidModels[0].type === "warning",
+    JSON.stringify(invalidModels[0])
+  );
+
+  const brokenExtension = sessionProblems({
+    extensionsResult: {
+      errors: [{ path: "/tmp/ext/broken.ts", error: "Failed to load extension: boom" }],
+      warnings: [{ path: "/tmp/ext/warn.ts", warning: "deprecated call" }],
+    },
+  });
+  check(
+    "an extension that fails to load is an error naming its path",
+    brokenExtension.some((p) => p.type === "error" && p.source === "extension" && p.path === "/tmp/ext/broken.ts"),
+    JSON.stringify(brokenExtension)
+  );
+  check(
+    "an extension warning is kept as a warning",
+    brokenExtension.some((p) => p.type === "warning" && p.source === "extension" && /deprecated/.test(p.message)),
+    JSON.stringify(brokenExtension)
+  );
+
+  // `modelFallbackMessage` is deliberately NOT folded in: the SDK computes it while building
+  // the session, before an async provider extension has registered, so on this machine every
+  // session said "No models available" while the model picker had two. Whether a session
+  // really has no model is checked once it is live, which is what missingModelProblem does.
+  const fallback = sessionProblems({ modelFallbackMessage: "No models available. Use /login to log in" });
+  check("the construction-time model fallback message is not reported", fallback.length === 0, JSON.stringify(fallback));
+
+  const { missingModelProblem } = await import(path.join(ROOT, "sdk", "host.js"));
+  check(
+    "a live session with no model and no provider reports it",
+    missingModelProblem({ model: null, modelRuntime: { getAvailableSnapshot: () => [] } })?.source === "model",
+    JSON.stringify(missingModelProblem({ model: null, modelRuntime: { getAvailableSnapshot: () => [] } }))
+  );
+  check(
+    "a live session with a real model reports nothing",
+    missingModelProblem({ model: { id: "deepseek-v4.1-flash" }, modelRuntime: { getAvailableSnapshot: () => [] } }) === null,
+    "a session with a selected model must stay quiet"
+  );
+  check(
+    "a live session with an available provider reports nothing",
+    missingModelProblem({ model: { id: "unknown" }, modelRuntime: { getAvailableSnapshot: () => [{ id: "m" }] } }) === null,
+    "a provider that registered after construction must clear the warning"
+  );
 }
 
 /** The in-process ExtensionUi replaces the RPC bridge's dialog plumbing. A
@@ -2329,6 +2428,31 @@ try {
   } else {
     const body = await stateRes.json().catch(() => ({}));
     check("agent answers get_state", stateRes.ok && body?.success !== false, JSON.stringify(body).slice(0, 200));
+
+    // `get_tools` is the resources panel's tool list. It is pi-ui's own
+    // extension of the RPC surface (the SDK exposes `session.getAllTools()`),
+    // so the contract that matters is that each tool keeps the fields the panel
+    // shows: exposure (how it is reachable) and outputSchema (whether the
+    // result is structured). Dropping either makes two very different tools
+    // look identical in the inspector.
+    const toolsRes = await fetch(`${BASE}/api/cmd`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client: "smoke", type: "get_tools" }),
+    });
+    const toolsBody = await toolsRes.json().catch(() => ({}));
+    const tools = toolsBody?.data?.tools;
+    check("get_tools answers with a tool list", toolsRes.ok && Array.isArray(tools) && tools.length > 0, JSON.stringify(toolsBody).slice(0, 200));
+    check(
+      "each tool carries its exposure",
+      Array.isArray(tools) && tools.every((t) => typeof t.exposure === "string"),
+      JSON.stringify(tools?.[0] || null).slice(0, 200)
+    );
+    check(
+      "outputSchema is present as null or an object, never missing",
+      Array.isArray(tools) && tools.every((t) => t.outputSchema === null || typeof t.outputSchema === "object"),
+      JSON.stringify(tools?.[0] || null).slice(0, 200)
+    );
   }
 
   check("server still alive after the request matrix", (await fetch(`${BASE}/api/health`)).ok);
@@ -2483,6 +2607,7 @@ try {
   // one used to poison the other's ctx, and every session opened after that
   // reported the stale-ctx error on session_start.
   await workspaceIsolationChecks();
+  await sessionProblemsChecks();
 } finally {
   stopServer();
   fs.rmSync(FIXTURE_DIR, { recursive: true, force: true });

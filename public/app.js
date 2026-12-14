@@ -112,6 +112,28 @@ const THINKING_OPEN_KEY = "piweb-thinking-open";
 const THINKING_OPEN_MAX = 400;
 /** the header toggle: render every thinking block expanded */
 const THINKING_ALL_KEY = "piweb-thinking-expand-all";
+/** the exact problem set the reader dismissed; keyed on the messages so a new
+ *  warning is not hidden behind an older acknowledgement */
+const PROBLEMS_DISMISSED_KEY = "piweb-problems-dismissed";
+
+/** The problem set the reader already dismissed, or "" when none was. */
+function dismissedProblems() {
+  try {
+    return localStorage.getItem(PROBLEMS_DISMISSED_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+/** Remember a dismissal. Cleared implicitly: a different problem set produces a
+ *  different signature, so an old dismissal never hides a new problem. */
+function saveDismissedProblems(signature) {
+  try {
+    localStorage.setItem(PROBLEMS_DISMISSED_KEY, signature);
+  } catch {
+    // private mode / quota: the banner simply comes back next load
+  }
+}
 const PROMPT_HISTORY_KEY = "piweb-prompt-history";
 const PROMPT_HISTORY_MAX = 200;
 /** how many leftover processes the composer dock lists before deferring to the
@@ -145,6 +167,19 @@ const state = {
   commands: [], // discoverable slash commands (extension commands, prompt templates, skills)
   mcps: null, // { servers, errors } from /api/mcp; null = not fetched yet
   mcpsAt: 0, // when that snapshot was taken
+  /** tools pi can call, from `get_tools`: name, description, exposure,
+   *  namespace and outputSchema. null = not fetched yet */
+  tools: null,
+  /** Problems the SDK reported while this session was being built: a broken
+   *  models.json, an extension that threw while loading, a restored model that
+   *  no longer exists. Pushed as `server`/`session_problems` and replayed on
+   *  attach. Shown as a banner because the failure they describe is otherwise
+   *  invisible — an empty model picker or a missing extension looks like a
+   *  working session that simply does nothing. */
+  problems: [],
+  /** the problem signature the reader dismissed, mirrored to localStorage so
+   *  the same warning does not reappear on the next load */
+  problemsDismissed: dismissedProblems(),
   /** background processes this session's bash calls left running (pid, command,
    *  cwd, port, since); the server pushes updates, so this is a mirror */
   processes: [],
@@ -1283,20 +1318,23 @@ function toolKind(name) {
   return "generic";
 }
 /** Parsed-icon cache: a session can hold hundreds of tool rows, and each one
- *  would otherwise re-parse the same SVG markup. The template is cloned, so
- *  every row still gets its own element. */
-const TOOL_ICON_TEMPLATES = new Map();
+ *  would otherwise re-parse the same SVG markup. Each row still gets its own
+ *  element (a clone), and the markup is the static table above — never text
+ *  from a session or a tool result — which is why parsing it as SVG is safe.
+ *  `DOMParser` rather than `innerHTML`: same trusted input, but it does not hand
+ *  the HTML parser a string it could be tricked into running script from. */
+const TOOL_ICON_CACHE = new Map();
 function toolIcon(name) {
   const kind = toolKind(name);
   const markup = TOOL_ICONS[kind] || TOOL_ICONS.generic;
-  let tpl = TOOL_ICON_TEMPLATES.get(markup);
-  if (!tpl) {
-    tpl = document.createElement("template");
-    tpl.innerHTML = markup;
-    TOOL_ICON_TEMPLATES.set(markup, tpl);
+  let node = TOOL_ICON_CACHE.get(markup);
+  if (!node) {
+    const doc = new DOMParser().parseFromString(markup, "image/svg+xml");
+    node = doc.documentElement;
+    TOOL_ICON_CACHE.set(markup, node);
   }
   const span = el("span", { class: `tc-icon kind-${kind}`, "aria-hidden": "true" });
-  span.append(document.importNode(tpl.content.firstElementChild, true));
+  span.append(document.importNode(node, true));
   return span;
 }
 
@@ -4389,11 +4427,12 @@ document.addEventListener("click", () => setPromptListOpen(false));
 const resourcesBtn = $("#btn-resources");
 const resourcesOverlay = $("#resources-overlay");
 const resourcesBody = $("#res-body");
-const RES_TABS = ["models", "skills", "mcps", "processes"];
+const RES_TABS = ["models", "tools", "skills", "mcps", "processes"];
 const RES_HINT = {
   models: "Models come from the running agent, already filtered by enabledModels in settings.json",
+  tools: "Every tool pi can call, with how it is reachable (exposure) and whether it declares an output schema",
   skills: "Skills pi advertises to the model; the body loads only when a task needs it",
-  mcps: "From `pi mcp list --json`, run in this session's workspace; click the tab again to re-read",
+  mcps: "From `pi mcp list --json` plus servers an extension registered; click the tab again to re-read",
   processes:
     "Long-running processes this session's bash calls left behind; stopping one asks politely, then insists",
 };
@@ -4437,7 +4476,22 @@ function setResTab(tab) {
   // clicking the tab already showing is the only way to ask for a fresh read
   if (tab === "mcps") loadMcps({ refresh: again || state.mcps == null });
   else if (tab === "processes") loadProcesses();
+  else if (tab === "tools") loadTools({ refresh: again });
   renderResources();
+}
+
+/** Read the tool list for the resources panel. Cheap (one in-memory call into
+ *  the session) and it changes only when extensions register on `session_start`,
+ *  so it is cached per session and re-read when the tab is clicked again. */
+async function loadTools({ refresh = false } = {}) {
+  if (state.tools && !refresh) return;
+  try {
+    const res = await cmd("get_tools");
+    state.tools = res.data?.tools || [];
+  } catch {
+    state.tools = [];
+  }
+  if (!resourcesOverlay.classList.contains("hidden") && resTab === "tools") renderResources();
 }
 
 async function loadMcps({ refresh = false } = {}) {
@@ -4548,8 +4602,17 @@ function renderModels() {
     const cost = m.cost || {};
     const money = (n) => (n == null ? "—" : `$${n}`);
     return resItem({
+      // `label` is the human name pi's own `/model` list shows (``preset``,
+      // ``hf cache``, ``draft for <preset>``); it disambiguates two entries with
+      // the same id better than the provider path does.
       name: m.name || m.id,
-      tag: sameModel(m, state.model) ? resTag("current", "current") : m.reasoning ? resTag("reasoning") : null,
+      tag: sameModel(m, state.model)
+        ? resTag("current", "current")
+        : m.label
+          ? resTag(m.label)
+          : m.reasoning
+            ? resTag("reasoning")
+            : null,
       sub: `${m.provider}/${m.id}`,
       facts: [
         ["ctx", m.contextWindow ? fmtNum(m.contextWindow) : "—"],
@@ -4560,6 +4623,40 @@ function renderModels() {
         ["api", m.api],
         ["input", Array.isArray(m.input) ? m.input.join(", ") : null],
         ["thinking", m.thinkingLevels?.length ? m.thinkingLevels.join(", ") : null],
+        ["rank", m.rank == null ? null : m.rank],
+      ],
+    });
+  });
+}
+
+function renderTools() {
+  const tools = state.tools;
+  if (!tools) return [el("div", { class: "res-empty", text: resLoading ? "asking pi for its tool list…" : "loading…" })];
+  if (!tools.length) return [el("div", { class: "res-empty", text: "this session has no tools" })];
+  // Direct tools are what the model is offered; `codemode`/`deferred` ones are
+  // only reachable from a script or a lookup, which is what makes exposure worth
+  // showing — a tool that exists but is not in the model's hands looks
+  // identical to one that is, everywhere else in this UI.
+  const order = { direct: 0, deferred: 1, codemode: 2 };
+  const sorted = tools.slice().sort((a, b) => {
+    const d = (order[a.exposure] ?? 9) - (order[b.exposure] ?? 9);
+    if (d) return d;
+    return String(a.name).localeCompare(String(b.name));
+  });
+  return sorted.map((t) => {
+    const info = t.sourceInfo || {};
+    return resItem({
+      name: t.name,
+      tag: resTag(t.exposure || "direct", t.exposure === "direct" ? "ok" : ""),
+      sub: t.namespace ? `namespace ${t.namespace}` : "",
+      desc: t.description || "",
+      facts: [
+        ["source", info.scope || info.origin || info.source],
+        ["package", info.package],
+        // The 1.9 SDK reports a tool's output schema; its presence is the honest
+        // signal that the result is structured rather than text.
+        ["output", t.outputSchema ? "structured" : null],
+        ["annotations", t.annotations ? Object.keys(t.annotations).join(", ") : null],
       ],
     });
   });
@@ -4672,21 +4769,27 @@ function renderResources() {
   const items =
     resTab === "models"
       ? renderModels()
-      : resTab === "skills"
-        ? renderSkills()
-        : resTab === "mcps"
-          ? renderMcps()
-          : renderProcesses();
+      : resTab === "tools"
+        ? renderTools()
+        : resTab === "skills"
+          ? renderSkills()
+          : resTab === "mcps"
+            ? renderMcps()
+            : renderProcesses();
   const count =
     resTab === "models"
       ? `${(state.models || []).length} models`
-      : resTab === "skills"
-        ? `${(state.commands || []).filter((c) => c.source === "skill").length} skills`
-        : resTab === "mcps"
-          ? state.mcps
-            ? `${(state.mcps.servers || []).length} servers`
-            : ""
-          : `${(state.processes || []).length} running`;
+      : resTab === "tools"
+        ? state.tools
+          ? `${state.tools.length} tools`
+          : ""
+        : resTab === "skills"
+          ? `${(state.commands || []).filter((c) => c.source === "skill").length} skills`
+          : resTab === "mcps"
+            ? state.mcps
+              ? `${(state.mcps.servers || []).length} servers`
+              : ""
+            : `${(state.processes || []).length} running`;
   $("#res-count").textContent = count;
   $("#res-hint").textContent = RES_HINT[resTab];
   for (const item of items) body.append(item);
@@ -4764,6 +4867,74 @@ function renderProcessBar() {
     bar.append(el("div", { class: "proc-more", text: `+${list.length - PROCESS_ROWS_MAX} more in the resources panel` }));
   }
   bar.classList.remove("hidden");
+}
+
+/** Highest severity among the recorded problems, or "" when there are none. */
+function worstProblemLevel(problems) {
+  if ((problems || []).some((p) => p.type === "error")) return "error";
+  if ((problems || []).some((p) => p.type === "warning")) return "warning";
+  return "info";
+}
+
+/** Draw the SDK's startup problems above the transcript.
+ *
+ *  These are the reason a session can look healthy and be useless: an invalid
+ *  `models.json` empties the model picker, an extension that throws on load is
+ *  simply absent, a restored model that no longer exists sends every prompt to
+ *  nothing. None of it used to reach the page at all (the SDK returns it to the
+ *  host by design, and the host was dropping it), so a silent blank was the
+ *  whole experience.
+ *
+ *  A warning is dismissible and stays dismissed for that exact set of messages;
+ *  an error is not dismissible. Dismissal is keyed on the message text rather
+ *  than "seen once", so a problem that changes (a second broken extension)
+ *  comes back instead of being hidden by an earlier acknowledgement. */
+function renderProblems() {
+  const bar = $("#problems-bar");
+  const problems = state.problems || [];
+  bar.replaceChildren();
+  const level = worstProblemLevel(problems);
+  if (!problems.length || level === "info") {
+    bar.classList.add("hidden");
+    return;
+  }
+  const signature = problems.map((p) => `${p.source}:${p.message}`).join("\u0000");
+  if (level !== "error" && dismissedProblems() === signature) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.className = `problems-bar ${level}`;
+  bar.append(
+    el("div", { class: "problems-head" },
+      el("strong", {
+        text:
+          level === "error"
+            ? (problems.length === 1 ? "pi reported a problem starting this session" : `pi reported ${problems.length} problems starting this session`)
+            : (problems.length === 1 ? "pi reported a warning about this session" : `pi reported ${problems.length} warnings about this session`),
+      })
+    )
+  );
+  const list = el("div", { class: "problems-list" });
+  for (const p of problems) {
+    // Text only: these strings come from models.json, mcp.json and extension
+    // sources, so they are data and never markup.
+    list.append(
+      el("div", { class: "problem-row" },
+        el("span", { class: `problem-source ${p.source || "settings"}`, text: p.source || "settings" }),
+        el("span", { class: "problem-text", text: p.message })
+      )
+    );
+  }
+  bar.append(list);
+  if (level !== "error") {
+    const dismiss = el("button", { class: "ghost problems-dismiss", text: "Dismiss" });
+    dismiss.addEventListener("click", () => {
+      state.problemsDismissed = signature;
+      saveDismissedProblems(signature);
+      renderProblems();
+    });
+    bar.append(dismiss);
+  }
 }
 
 /** Elapsed wall time for a still-running call: minutes and seconds once it is
@@ -7369,6 +7540,11 @@ async function switchSession(file, cwd) {
   state.isStreaming = false;
   state.isCompacting = false;
   state.lastActivityAt = null;
+  // Problems belong to the session that reported them; carrying them over would
+  // leave "your models.json is broken" attached to a session that never said it.
+  // The server re-sends this session's own list on attach.
+  state.problems = [];
+  renderProblems();
   currentAssistant = null;
   $("#composer-hint").textContent = HINT_IDLE;
   renderStatus(); // drop the previous session's queue chips now, not after the spawn
@@ -7508,6 +7684,8 @@ async function newSession() {
     // take the notice's place.
     sessionLoading = false;
     state.items = [];
+    state.problems = [];
+    renderProblems();
     renderTranscript({ follow: false });
     transcriptEl.scrollTop = 0;
     await refresh({ sessions: true });
@@ -7712,6 +7890,11 @@ function handleEvent(record) {
         renderProcessBadge();
         renderProcessBar();
         if (!resourcesOverlay.classList.contains("hidden") && resTab === "processes") renderResources();
+      } else if (record.event === "session_problems") {
+        // What the SDK reported while building this session. Rendered above the
+        // transcript, because the failures it names are otherwise silent.
+        state.problems = Array.isArray(record.problems) ? record.problems : [];
+        renderProblems();
       }
       break;
     }
@@ -9403,6 +9586,9 @@ function connectEvents() {
   // and the composer note must be on screen before any request is awaited, so
   // the page never shows an enabled composer over a dead server.
   renderConnState();
+  // An empty problems list draws nothing; the point is to have the element in a
+  // defined state before the first `session_problems` event arrives.
+  renderProblems();
   const cfg = await api("/api/config").catch(() => null);
   state.cwd = cfg?.cwd;
   // A boot where the config never arrived means there is nothing to attach to.

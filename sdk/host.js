@@ -134,6 +134,80 @@ function isEmptyAbortMessage(message) {
 /** What `session.prompt()` reports for an accepted prompt, in the RPC shape. */
 const PROMPT_DISPOSITIONS = new Set(["started", "queued", "handled"]);
 
+/**
+ * Everything the SDK reported while building a session that nobody has been told about.
+ *
+ * `createAgentSessionServices()` returns a `diagnostics` array and
+ * `createAgentSessionFromServices()` returns `extensionsResult.errors`/`warnings` and a
+ * `modelFallbackMessage`. Since 1.7 the SDK deliberately returns these to the host instead of
+ * printing or exiting, which makes the host the only place they can reach a reader.
+ *
+ * Dropping them is not cosmetic: an invalid `models.json` yields an empty model picker, and an
+ * extension factory that throws yields a session where that extension is simply absent — with
+ * nothing on screen saying why. Measured before this existed: a `contextWindow: "32000"` typo
+ * produced `{"models": []}` and a clean 200.
+ *
+ * Collected rather than broadcast as they arrive so a session that fails to finish being built
+ * does not spray half a list of problems and then disappear; `Session.reportProblems` sends them
+ * once, when the session is attachable.
+ * @param {{ diagnostics?: Array<{type: string, message: string}>, extensionsResult?: {errors?: Array<{path: string, error: string}>, warnings?: Array<{path: string, warning: string}>}, modelFallbackMessage?: string, services?: {diagnostics?: Array<{type: string, message: string}>} }} built
+ */
+export function sessionProblems(built) {
+  const out = [];
+  const diagnostics = [...(built.services?.diagnostics || []), ...(built.diagnostics || [])];
+  for (const d of diagnostics) {
+    if (!d || typeof d.message !== "string" || !d.message) continue;
+    // Normalise to the three levels the banner understands; anything else is a
+    // warning rather than being dropped.
+    let type = "warning";
+    if (d.type === "error") type = "error";
+    else if (d.type === "info") type = "info";
+    out.push({ type, source: "settings", message: d.message });
+  }
+  for (const e of built.extensionsResult?.errors || []) {
+    out.push({ type: "error", source: "extension", path: e.path, message: e.error });
+  }
+  for (const w of built.extensionsResult?.warnings || []) {
+    out.push({ type: "warning", source: "extension", path: w.path, message: w.warning });
+  }
+  // A restored session whose model is gone, or a profile with no usable provider, leaves the
+  // agent unable to answer at all. Reported as its own source so the banner can say which
+  // kind of problem it is.
+  //
+  // NOT taken from `modelFallbackMessage` verbatim: the SDK computes it while building the
+  // session, before a provider extension that registers asynchronously (workbuddy, cursor)
+  // has had a chance to land. Measured on this machine: every session reported "No models
+  // available" while `get_available_models` answered 2 and `get_state` named a real model.
+  // Emitting that would put a warning on every session and teach the reader to ignore the
+  // banner. Whether the session actually has a usable model is checked when it is live
+  // (see `Session.missingModelProblem`), not guessed from the construction-time message.
+  return out;
+}
+
+/** A warning when a live session ended up with no model at all.
+ *
+ *  Checked after the session has had time to settle rather than at construction, for the
+ *  reason `sessionProblems` explains: the SDK's own `modelFallbackMessage` fires before an
+ *  asynchronous provider registers. A session with a model is fine whatever that message
+ *  said; one that still has none cannot answer a prompt, and nothing else in the UI says so.
+ *  @param {{ model?: { id?: string } | null, modelRuntime?: { getAvailableSnapshot?: () => unknown[] } }} session
+ */
+export function missingModelProblem(session) {
+  try {
+    const hasModel = Boolean(session?.model?.id) && session.model.id !== "unknown";
+    if (hasModel) return null;
+    const available = session?.modelRuntime?.getAvailableSnapshot?.() || [];
+    if (available.length) return null;
+    return {
+      type: "warning",
+      source: "model",
+      message: "No model is selected and no provider is available. Use /login to sign in to one, or check models.json.",
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** How long `bindExtensions` may hold up a session's creation. An extension that
  *  asks a question on `session_start` leaves the bind promise unsettled until it
  *  is answered; without a bound, `/api/open` waits forever. Long enough for the
@@ -190,6 +264,12 @@ class Session {
     this.autoRetries = 0;
     this.queued = { steering: [], followUp: [] };
     this.unsubscribe = null;
+    /** Problems the SDK reported while this session was being built; see `reportProblems`. */
+    this.problems = [];
+    /** MCP servers extensions registered with `pi.registerMcpServer()`, kept current by the
+     *  `mcp_servers_change` event. The `pi mcp list` subprocess the panel otherwise uses is a
+     *  separate process, so it cannot see these at all. */
+    this.registeredMcp = [];
     this.ui = new ExtensionUi((record) => this.broadcast(record));
     /** toolCallId -> process table captured when that bash call started. */
     this.callSnapshots = new Map();
@@ -249,6 +329,34 @@ class Session {
       // An extension failing to bind must not make the session unusable.
       this.broadcast({ type: "server", event: "extension_bind_error", error: err.message });
     }
+  }
+
+  /**
+   * Send the problems the SDK reported while this session was built.
+   *
+   * Called by the server on attach rather than from the constructor, because a
+   * session is created before the browser's SSE response exists: broadcasting
+   * at construction time would reach no tab, and the one moment a reader needs
+   * "your models.json is broken" is the moment they open the session.
+   *
+   * Re-sent only when the list changes (`reportedProblemsKey`), so re-attaching
+   * a tab does not stack duplicates of a warning that is still true.
+   */
+  reportProblems() {
+    const problems = [...(this.problems || [])];
+    const missing = missingModelProblem(this.session);
+    if (missing) problems.push(missing);
+    const key = JSON.stringify(problems);
+    if (key === this.reportedProblemsKey) return;
+    this.reportedProblemsKey = key;
+    // Always send, even when empty: a session whose model did register a moment
+    // after construction must clear a warning a first attempt may have sent.
+    this.broadcast({ type: "server", event: "session_problems", problems });
+  }
+
+  /** The problems currently known, for the attach snapshot. */
+  problemsForAttach() {
+    return this.problems || [];
   }
 
   /** `bindExtensions`, bounded.
@@ -324,6 +432,10 @@ class Session {
       // (a session adopted mid-run) must not drive the count negative, or the
       // guard would then need to be `!== 0` and would stop explaining anything.
       this.runningTools = Math.max(0, this.runningTools - 1);
+    } else if (event.type === "mcp_servers_change") {
+      // The SDK's own view of the servers extensions registered, which is the only way to see
+      // them: `pi mcp list` shells out to a second process and cannot.
+      this.registeredMcp = Array.isArray(event.servers) ? event.servers : [];
     } else if (event.type === "message_update") {
       // Streamed text or thinking means the reader has already seen the turn
       // start. Recorded from the event, not from the branch afterwards: a
@@ -760,11 +872,15 @@ export class SessionHost {
     } else {
       manager = this.sdk.SessionManager.create(cwd, this.#sessionDirFor(cwd));
     }
-    const { session } = await this.sdk.createAgentSessionFromServices({
+    const built = await this.sdk.createAgentSessionFromServices({
       services,
       sessionManager: manager,
     });
+    const { session } = built;
     const host = new Session(this, key, { cwd, sessionFile: file, session });
+    // Kept on the host rather than broadcast here: `reportProblems` sends them once the
+    // browser is actually attached, and `bind()` must not race that.
+    host.problems = sessionProblems({ ...built, services });
     // Register BEFORE binding. `bind()` fires `session_start`, where an extension
     // may ask a question; the answer arrives at `/api/ui-response`, which finds
     // the session through `sessionForClient()` → `this.sessions`. Unregistered,
@@ -876,6 +992,25 @@ export class SessionHost {
               const entry = { type: "message", message: m };
               return offloadImageMessage(entry, this.images).message;
             }),
+          },
+        };
+
+      // Not an RPC command; the resources panel asks for it so a tool's output
+      // schema and exposure are inspectable. `outputSchema` arrived in SDK 1.9
+      // and `exposure`/`namespace` describe how a tool is even reachable —
+      // neither is visible anywhere else in the UI.
+      case "get_tools":
+        return {
+          data: {
+            tools: session.getAllTools().map((t) => ({
+              name: t.name,
+              description: t.description,
+              exposure: t.exposure,
+              namespace: t.namespace,
+              outputSchema: t.outputSchema ?? null,
+              sourceInfo: t.sourceInfo,
+              annotations: t.annotations ?? null,
+            })),
           },
         };
 
@@ -1087,11 +1222,12 @@ export class SessionHost {
   // -------------------------------------------------------------------------
 
   async newSessionInPlace(sessionHost, options) {
-    const { session } = await this.sdk.createAgentSessionFromServices({
-      services: await this.servicesFor(sessionHost.cwd),
+    const services = await this.servicesFor(sessionHost.cwd);
+    const built = await this.sdk.createAgentSessionFromServices({
+      services,
       sessionManager: this.sdk.SessionManager.create(sessionHost.cwd, this.#sessionDirFor(sessionHost.cwd)),
     });
-    await this.#replace(sessionHost, session, options?.withSession);
+    await this.#replace(sessionHost, built.session, options?.withSession, sessionProblems({ ...built, services }));
     return { cancelled: false };
   }
 
@@ -1105,17 +1241,18 @@ export class SessionHost {
   async switchInPlace(sessionHost, sessionPath) {
     const abs = path.resolve(sessionPath);
     const { cwd } = await this.#resolveTarget({ sessionFile: abs });
-    const { session } = await this.sdk.createAgentSessionFromServices({
-      services: await this.servicesFor(cwd),
+    const services = await this.servicesFor(cwd);
+    const built = await this.sdk.createAgentSessionFromServices({
+      services,
       sessionManager: this.sdk.SessionManager.open(abs, this.#sessionDirFor(cwd), cwd),
     });
-    await this.#replace(sessionHost, session);
+    await this.#replace(sessionHost, built.session, undefined, sessionProblems({ ...built, services }));
     return { cancelled: false };
   }
 
   /** Swap the AgentSession inside an existing host, keeping the browser's
    *  attachment, and rebind what the old session owned. */
-  async #replace(sessionHost, session, withSession) {
+  async #replace(sessionHost, session, withSession, problems) {
     sessionHost.unsubscribe?.();
     try {
       await sessionHost.session.dispose();
@@ -1123,6 +1260,14 @@ export class SessionHost {
       // the old session is being abandoned either way
     }
     sessionHost.session = session;
+    // The replacement's own problems, unless the caller passed none (a plain
+    // reload keeps whatever the session already had). A replaced session must
+    // not keep the old one's warnings: they described a session that is gone.
+    if (problems) sessionHost.problems = problems;
+    // A replacement's problems are new, so clear the re-send guard: the tab is
+    // already attached here, unlike a brand-new session, and waits for no
+    // `/api/open` to deliver them.
+    sessionHost.reportedProblemsKey = null;
     sessionHost.sessionFile = session.sessionFile ? path.resolve(session.sessionFile) : null;
     if (sessionHost.sessionFile) this.fileAlias.set(sessionHost.sessionFile, sessionHost.key);
     await sessionHost.bind();
@@ -1134,6 +1279,9 @@ export class SessionHost {
       }
     }
     sessionHost.broadcast({ type: "server", event: "session_replaced", sessionFile: sessionHost.sessionFile });
+    // After the replacement is announced, so a tab that reacts by reloading its
+    // branch also sees the new session's problems.
+    sessionHost.reportProblems();
   }
 
   // -------------------------------------------------------------------------
@@ -1205,7 +1353,7 @@ export class SessionHost {
    * over a connection that was checked.
    */
   reapStalled(now = Date.now()) {
-    for (const [key, session] of this.sessions) {
+    for (const session of this.sessions.values()) {
       if (!session.isStreaming) continue;
       // Already aborted this run: one notice per dead run, not one per sweep.
       if (session.stallAborted) continue;
