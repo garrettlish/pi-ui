@@ -354,11 +354,6 @@ class Session {
     this.broadcast({ type: "server", event: "session_problems", problems });
   }
 
-  /** The problems currently known, for the attach snapshot. */
-  problemsForAttach() {
-    return this.problems || [];
-  }
-
   /** `bindExtensions`, bounded.
    *
    *  A handler on `session_start` may ask a question (`ctx.ui.select` in a trust
@@ -461,6 +456,14 @@ class Session {
       this.pool.onBashEnd?.(this, event.toolCallId);
     }
 
+    // Re-check the "no model selected" warning once a session starts producing
+    // events. A provider extension registers asynchronously, so a session that
+    // reported the warning on attach can become healthy a moment later without
+    // any event saying so (`setModel` emits to the extension runner, not to
+    // `subscribe`). `reportProblems` is signature-guarded: when nothing changed
+    // it is one cheap comparison and no write, and when the model did arrive it
+    // clears the stale banner instead of leaving it until the next reattach.
+    if (event.type !== "agent_start") this.reportProblems();
     this.broadcast(toJsonEvent(event));
   }
 

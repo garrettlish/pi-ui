@@ -88,8 +88,8 @@
       <div id="session-list" class="session-list"></div>
       <div id="sidebar-foot">
         <div id="pi-status" class="pi-status">connecting…</div>
-        <button id="btn-resources" class="ghost icon-btn" title="Models, skills, MCP servers and background processes"
-                aria-label="Models, skills, MCP servers and background processes" aria-haspopup="dialog" aria-expanded="false">
+        <button id="btn-resources" class="ghost icon-btn" title="Models, tools, skills, MCP servers and background processes"
+                aria-label="Models, tools, skills, MCP servers and background processes" aria-haspopup="dialog" aria-expanded="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <!-- count of a session's leftover background processes; hidden at zero,
                so a quiet session keeps a quiet sidebar -->
@@ -179,6 +179,7 @@
               <li><span class="te-keys"><kbd>/</kbd></span><span>commands and skills for this project</span></li>
               <li><span class="te-keys"><kbd>⌘K</kbd></span><span>search every past session</span></li>
               <li><span class="te-keys"><kbd>⏎</kbd><kbd>⇧⏎</kbd></span><span>send · new line</span></li>
+              <li><span class="te-keys"><kbd>?</kbd></span><span>all keyboard shortcuts</span></li>
               <li><span class="te-keys"></span><span>drop a file anywhere to attach it</span></li>
             </ul>
           </div>
@@ -312,6 +313,24 @@
         <span class="spacer"></span>
         <button id="ws-cancel" class="ghost">Cancel</button>
         <button id="ws-choose">Use this directory</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keyboard shortcuts reference. A sheet like the others, so the shared
+       Esc handler and focus trap cover it without a second set of rules. Every
+       row is checked against the real bindings: a help panel that lists a key
+       that does nothing is worse than none. -->
+  <div id="keys-overlay" class="hidden">
+    <div id="keys-dialog" role="dialog" aria-modal="true" aria-labelledby="keys-title">
+      <div class="keys-head">
+        <span id="keys-title">Keyboard shortcuts</span>
+        <span class="spacer"></span>
+        <button id="keys-close" class="ghost" title="Close (Esc)">✕</button>
+      </div>
+      <div id="keys-body" class="keys-body"></div>
+      <div class="keys-foot">
+        <span class="dim search-keys"><kbd>?</kbd> opens this · <kbd>Esc</kbd> closes</span>
       </div>
     </div>
   </div>

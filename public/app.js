@@ -249,7 +249,7 @@ document.getElementById("btn-sidebar-expand").addEventListener("click", toggleSi
  *  constant because `applySidebarCollapsed(sidebarCollapsed())` below needs to
  *  know whether "not collapsed" still means "on screen". The smoke test pins
  *  the two files to the same number — change both, or neither. */
-const NARROW_WINDOW = 900;
+const NARROW_WINDOW = 1000;
 applySidebarCollapsed(sidebarCollapsed() || window.innerWidth <= NARROW_WINDOW);
 // A window can be resized across the threshold after boot (a desktop window
 // dragged narrow, a tablet rotated). The drawer state follows the width, so a
@@ -4157,6 +4157,56 @@ function renderSessionInfo() {
       })
     );
   }
+  // Reading size: the transcript's base size is one custom property, so a
+  // three-step control here scales prose, code and tables together and nothing
+  // else in the UI. The choice persists because a comfortable reading size is a
+  // property of the reader, not of the session.
+  pop.append(
+    el(
+      "div",
+      { class: "info-row info-size" },
+      el("span", { class: "info-key", text: "text size" }),
+      el(
+        "span",
+        { class: "size-steps" },
+        ...TEXT_SIZES.map((sz, i) => {
+          const btn = el("button", {
+            class: `ghost size-step${textSizeIndex() === i ? " active" : ""}`,
+            text: TEXT_SIZE_LABELS[i],
+            title: `${sz}px`,
+            "aria-pressed": String(textSizeIndex() === i),
+          });
+          btn.addEventListener("click", () => {
+            applyTextSize(i);
+            renderSessionInfo();
+          });
+          return btn;
+        })
+      )
+    )
+  );
+}
+
+// ---------------------------------------------------------------------------
+// reading size
+// ---------------------------------------------------------------------------
+// Three steps around the old 13.5px default, not a free slider: only the
+// middle one is what the page was tuned with, and the two neighbours are a
+// modest step either side. Applied to documentElement as a custom property, so
+// every rule that reads `--transcript-size` follows without a re-render.
+const TEXT_SIZES = [12.5, 13.5, 15];
+const TEXT_SIZE_LABELS = ["S", "M", "L"];
+const TEXT_SIZE_KEY = "piweb-text-size";
+
+function textSizeIndex() {
+  const raw = Number(localStorage.getItem(TEXT_SIZE_KEY));
+  return Number.isInteger(raw) && raw >= 0 && raw < TEXT_SIZES.length ? raw : 1;
+}
+
+function applyTextSize(index) {
+  const i = Number.isInteger(index) && index >= 0 && index < TEXT_SIZES.length ? index : 1;
+  document.documentElement.style.setProperty("--transcript-size", `${TEXT_SIZES[i]}px`);
+  localStorage.setItem(TEXT_SIZE_KEY, String(i));
 }
 
 const sessionInfoBtn = $("#btn-session-info");
@@ -6499,11 +6549,13 @@ function libraryFacet({ id, label, field }) {
           tabindex: "0",
           onclick: (e) => {
             e.stopPropagation();
-            picked.has(key) ? picked.delete(key) : picked.add(key);
+            if (picked.has(key)) picked.delete(key);
+            else picked.add(key);
             renderLibrary();
           },
           onkeydown: onActivate(() => {
-            picked.has(key) ? picked.delete(key) : picked.add(key);
+            if (picked.has(key)) picked.delete(key);
+            else picked.add(key);
             renderLibrary();
           }),
         },
@@ -7131,8 +7183,100 @@ function sameItemContent(a, b) {
   return false;
 }
 
+/** Append only the entries persisted after the leaf the page last rendered.
+ *
+ *  Returns true when the delta was applied (the caller is then done), false
+ *  when a full rebuild is needed: no trustworthy leaf to continue from, the
+ *  branch moved (rewind, compaction, fork), or the delta did not chain onto it.
+ *
+ *  This is the same `since=` contract `refreshCachedView` uses, applied to the
+ *  ordinary refresh path. `get_entries { since }` walks from that entry forward
+ *  along the current branch, which makes the answer small precisely when the
+ *  session is long and the change is one turn — the case a settled refresh hits
+ *  every time. Anything it cannot prove (an entry id the server no longer
+ *  knows, a branch that went sideways) is rejected in favour of the full read.
+ *
+ *  The live tail is reconciled in place: a run appends items as events arrive
+ *  without advancing `state.leafId`, so the persisted delta for that same run
+ *  re-describes items already on screen. Each built item replaces the matching
+ *  live one (same kind and timestamp) instead of being appended beside it,
+ *  which is what keeps a settled turn from painting twice. Anything the delta
+ *  cannot be matched to is appended as new. */
+async function refreshIncremental() {
+  if (!state.leafId) return false;
+  const fromId = state.leafId;
+  let res;
+  try {
+    res = await cmd("get_entries", { since: fromId });
+  } catch {
+    return false;
+  }
+  if (!res || res.success === false || !res.data) return false;
+  const entries = res.data.entries || [];
+  const leafId = res.data.leafId ?? null;
+  // The delta has to chain off `fromId` and land on the reported leaf; anything
+  // else means the branch moved and only a full walk can say what is on it now.
+  if (!extendsBranch(entries, fromId, leafId)) return false;
+  // A toolResult whose call sits before `fromId` has nothing to attach to in
+  // this batch and would become an orphan row beside the real call. That can
+  // only happen when the delta starts mid-turn (the call was persisted under
+  // the previous leaf); a full rebuild is the correct answer. Checked before
+  // `state.leafId` moves, so a rejected delta leaves the cursor where it was.
+  const built = entries.length ? buildItemsFromEntries(entries) : [];
+  if (built.some((it) => it.kind === "toolResultOrphan")) return false;
+  state.leafId = leafId;
+  for (const it of built) {
+    // Live-appended items carry `appendedAt`; a persisted prefix item does
+    // not. So the search stops at the first item that came from a previous
+    // refresh — a match can only be a still-live copy of this same entry.
+    let idx = -1;
+    for (let i = state.items.length - 1; i >= 0; i--) {
+      const cur = state.items[i];
+      if (!cur.appendedAt) break;
+      if (sameItemContent(cur, it)) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx >= 0) {
+      const old = state.items[idx];
+      it.appendedAt = old.appendedAt;
+      it.node = old.node;
+      it.dirty = true;
+      state.items.splice(idx, 1, it);
+    } else {
+      it.appendedAt = ++liveSeq;
+      state.items.push(it);
+    }
+  }
+  return true;
+}
+
+/** A full rebuild of the persisted branch — see `refresh`. */
 async function refresh({ sessions = false, stats = true } = {}) {
   try {
+    // Try the cheap path first: when the page already holds a branch that ends
+    // at the leaf the server last reported, the only thing a refresh can add is
+    // the entries appended after it. `get_entries` with `since=` returns exactly
+    // those, so a settled turn costs a small delta instead of the whole branch —
+    // on a 30 MB session that is 1.86 MB against a few KB. Any mismatch (a
+    // branch move, compaction, an unknown leaf) falls through to the full read
+    // below, which is correct because it is a snapshot of the persisted branch
+    // rather than an append on trust.
+    //
+    // `entriesDirty` does not disqualify this: it records that live events
+    // appended items, which the delta's own entries describe — the live copy is
+    // replaced in place above. Only a branch that moved needs the full walk.
+    const incremental = await refreshIncremental();
+    if (incremental) {
+      entriesDirty = false;
+      renderTranscript();
+      if (stats) await refreshMeta();
+      renderHeader();
+      renderStatus();
+      if (sessions) await loadSessions();
+      return;
+    }
     // A refresh is a snapshot of the persisted branch, taken now but answered
     // later. Every message that arrives while that round-trip is in flight has
     // been painted by a live event and is NOT in this snapshot yet, so adopting
@@ -9265,7 +9409,7 @@ document.addEventListener("keydown", (e) => {
 function topmostSheet() {
   let best = null;
   let bestZ = -1;
-  for (const id of ["#modal-overlay", "#dialog-overlay", "#ws-overlay", "#search-overlay", "#resources-overlay"]) {
+  for (const id of ["#keys-overlay", "#modal-overlay", "#dialog-overlay", "#ws-overlay", "#search-overlay", "#resources-overlay"]) {
     const overlay = $(id);
     if (!overlay || overlay.classList.contains("hidden")) continue;
     const z = Number(getComputedStyle(overlay).zIndex) || 0;
@@ -9301,6 +9445,8 @@ document.addEventListener("keydown", (e) => {
       setSessionInfoOpen(false);
     } else if (!$("#prompt-list-pop").classList.contains("hidden")) {
       setPromptListOpen(false);
+    } else if (!$("#keys-overlay").classList.contains("hidden")) {
+      setShortcutsOpen(false);
     } else if (!resourcesOverlay.classList.contains("hidden")) {
       setResourcesOpen(false);
     } else if (!searchOverlay.classList.contains("hidden")) {
@@ -9326,6 +9472,82 @@ document.addEventListener("keydown", (e) => {
       abort();
     }
   }
+});
+
+// ---------------------------------------------------------------------------
+// keyboard shortcuts reference
+// ---------------------------------------------------------------------------
+// Every row here is a binding the code actually installs. A help sheet that
+// lists a key that does nothing is worse than no sheet at all, so this is a
+// plain data table kept next to the handlers it describes; if a binding moves,
+// the row moves with it.
+const SHORTCUTS = [
+  {
+    section: "Composer",
+    rows: [
+      { keys: ["Enter"], desc: "send the prompt" },
+      { keys: ["Shift", "Enter"], desc: "new line" },
+      { keys: ["/"], desc: "command and skill menu" },
+      { keys: ["↑"], desc: "recall an earlier prompt" },
+      { keys: ["↓"], desc: "next prompt, then the draft" },
+    ],
+  },
+  {
+    section: "Session",
+    rows: [
+      { keys: ["Esc"], desc: "stop the run (or close whatever is open)" },
+      { keys: ["Cmd/Ctrl", "K"], desc: "search every past session" },
+      { keys: ["?"], desc: "this list" },
+    ],
+  },
+  {
+    section: "Lists and dialogs",
+    rows: [
+      { keys: ["↑", "↓"], desc: "move the selection" },
+      { keys: ["Enter"], desc: "open the selected row" },
+      { keys: ["Esc"], desc: "close the dialog" },
+    ],
+  },
+];
+
+function renderShortcuts() {
+  const body = $("#keys-body");
+  body.replaceChildren();
+  for (const group of SHORTCUTS) {
+    body.append(el("div", { class: "keys-section", text: group.section }));
+    for (const row of group.rows) {
+      const keys = el("span", { class: "keys-keys" });
+      for (const k of row.keys) keys.append(el("kbd", { text: k }));
+      body.append(el("div", { class: "keys-row" }, keys, el("span", { class: "keys-desc", text: row.desc })));
+    }
+  }
+}
+
+function setShortcutsOpen(open) {
+  $("#keys-overlay").classList.toggle("hidden", !open);
+  if (open) {
+    renderShortcuts();
+    $("#keys-close").focus({ preventScroll: true });
+  }
+}
+
+$("#keys-close").addEventListener("click", () => setShortcutsOpen(false));
+$("#keys-overlay").addEventListener("click", (e) => {
+  if (e.target === $("#keys-overlay")) setShortcutsOpen(false);
+});
+
+// `?` opens the reference, but only when the reader is not typing: a question
+// mark inside the composer or a dialog is text, not a command. Modifier-less
+// so it does not claim a browser shortcut (Cmd+? is help in some browsers, and
+// Shift+? is how `?` is actually typed).
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const t = e.target;
+  // typing in a field is text, not a command
+  if (t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  if (!$("#keys-overlay").classList.contains("hidden")) return;
+  e.preventDefault();
+  setShortcutsOpen(true);
 });
 
 // ---------------------------------------------------------------------------
@@ -9582,6 +9804,9 @@ function connectEvents() {
 // ---------------------------------------------------------------------------
 (async function boot() {
   applyTheme(localStorage.getItem("piweb-theme") || firstVisitTheme());
+  // Restore the reader's text size before anything paints, so the first
+  // transcript is already at the size they chose.
+  applyTextSize(textSizeIndex());
   // Paint the initial state first: if the server is already gone, the banner
   // and the composer note must be on screen before any request is awaited, so
   // the page never shows an enabled composer over a dead server.

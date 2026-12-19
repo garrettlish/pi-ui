@@ -111,8 +111,10 @@ SDK instead of bridging RPC is what makes it fast:
   metadata over the glow at its brightest, which is what sets each polarity's light budget — the two
   faces are vendored so the UI keeps its typography offline, and the sidebar becomes an off-canvas
   drawer below 720px.
-- A settings inspector with four tabs: **Models**, **Skills**, **MCPs** and **Processes** — the last
-  one listing long-running processes a session's bash calls left behind, each stoppable by pid.
+- A settings inspector with five tabs: **Models**, **Tools**, **Skills**, **MCPs** and **Processes** —
+  Tools lists everything pi can call with how it is reachable (exposure) and whether it declares an
+  output schema, and Processes lists long-running processes a session's bash calls left behind, each
+  stoppable by pid.
 
 ## Requirements
 

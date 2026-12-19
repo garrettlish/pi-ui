@@ -1240,6 +1240,30 @@ try {
   check("style.css skips layout for off-screen items", css.includes("content-visibility: auto"));
   check("style.css gives a skipped item a sizeable box", css.includes("contain-intrinsic-size: auto 190px"));
 
+  // The empty-state halo (`.te-body::before`, 560px wide) used to spill past a
+  // narrow viewport and give the page a horizontal scrollbar: measured 514px of
+  // scroll width at a 468px window. The box now clips its own decoration.
+  check(
+    "the empty-state panel clips its own halo",
+    /#transcript-empty \{[^}]*overflow: hidden/.test(css),
+    "without clipping the halo, a 480px window scrolls sideways"
+  );
+
+  // `refresh()` takes the same `since=` path `refreshCachedView` already used:
+  // a settled turn asks for the delta instead of the whole branch. The guard
+  // that refuses an orphan-producing delta is what keeps a toolResult whose
+  // call sits before the cursor from painting a second row.
+  check(
+    "refresh prefers the incremental get_entries path",
+    appJs.includes("async function refreshIncremental()") && appJs.includes("const incremental = await refreshIncremental();"),
+    "the full branch read must not be the only refresh path"
+  );
+  check(
+    "an incremental delta never orphans a tool result",
+    appJs.includes('it.kind === "toolResultOrphan")) return false;'),
+    "a delta starting mid-turn must fall back to the full read"
+  );
+
   // The drawer threshold is one number living in two files: app.js reads it to
   // decide whether "not collapsed" still means "on screen", style.css to turn
   // the sidebar into the off-canvas panel. A drift between them strands the
@@ -1256,6 +1280,43 @@ try {
     "the first-run panel hides the duplicate metadata chips",
     appJs.includes('classList.toggle("session-empty", empty)') &&
       css.includes(".session-empty #transcript .item-notice")
+  );
+
+  // The keyboard-shortcuts sheet: a reference that lists a key which does
+  // nothing is worse than no reference, so it must exist in the markup, be
+  // wired into the shared Esc/focus-trap chain, and actually describe the
+  // bindings (the `?` opener and the Cmd/Ctrl+K search are the two it points
+  // at).
+  check("index.html carries the shortcuts sheet", html.includes('id="keys-overlay"') && html.includes('id="keys-body"'));
+  check(
+    "the shortcuts sheet is part of the shared sheet chain",
+    appJs.includes('"#keys-overlay"') && appJs.includes("setShortcutsOpen(false)")
+  );
+  check(
+    "the ? opener ignores typing in a field",
+    /e\.key !== "\?"[\s\S]*?instanceof HTMLElement[\s\S]*?tagName === "INPUT"[\s\S]*?tagName === "TEXTAREA"/.test(appJs) &&
+      appJs.includes("isContentEditable"),
+    "a ? typed into the composer must not open the sheet"
+  );
+  check("style.css styles the shortcuts sheet", css.includes("#keys-dialog {") && css.includes(".keys-row {"));
+
+  // Reading size: one custom property, set from the session-details popover and
+  // persisted, so prose/code/tables scale together. The default must stay what
+  // the layout was tuned at (13.5px) so nothing changes until it is used.
+  check(
+    "the transcript size comes from a custom property with the old default",
+    css.includes("font-size: var(--transcript-size, 13.5px)"),
+    "the default must remain 13.5px"
+  );
+  check(
+    "the reading size is three steps around the default",
+    appJs.includes("TEXT_SIZES = [12.5, 13.5, 15]") && appJs.includes('TEXT_SIZE_KEY = "piweb-text-size"'),
+    "TEXT_SIZES must straddle 13.5"
+  );
+  check(
+    "the reading size is applied on boot",
+    appJs.includes("applyTextSize(textSizeIndex())"),
+    "a saved size must be restored before the first paint"
   );
 
   // Thinking is folded by default but readers re-open it constantly, and the
