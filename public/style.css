@@ -10,12 +10,13 @@
    prose, code blocks and tables sit on opaque fills, so a page of neon chrome
    never turns into a page of colored text.
 
-   Twelve palettes: six hue families, each in a dark and a light polarity. The
-   polarity is not a filter over one set of colors: it flips which side of the
-   scale carries the ink. A dark palette uses a *light* accent with dark ink on
-   it; a light palette uses a *deep* accent with white ink on it. Both give the
-   primary button a gradient with a label that clears 4.5:1 at every stop of
-   that gradient, which is the pair a hand-picked hex gets wrong most often.
+   Eighteen palettes: six hue families, each in a dark and a light polarity, plus
+   six white pages. The polarity is not a filter over one set of colors: it flips
+   which side of the scale carries the ink. A dark palette uses a *light* accent
+   with dark ink on it; a light palette uses a *deep* accent with white ink on it.
+   Both give the primary button a gradient with a label that clears 4.5:1 at
+   every stop of that gradient, which is the pair a hand-picked hex gets wrong
+   most often.
 
      family    dark (a stage)        light (a page)
      violet    violet               lilac
@@ -31,6 +32,12 @@
    the picker. Sunset is the case that survives the same test, because its
    *accent* is gold: no other stage uses gold for a primary action, so the
    swatch reads as a different ink even though its ground is another indigo.
+
+   The white group is not a seventh family: its pages are all #FFFFFF, so the
+   accent is the only thing that differs between them — paper, frost, mint,
+   ochre, blush and slate are six inks on the same sheet, not six rooms. That is
+   also why their cards cannot be lighter than the page and instead carry a faint
+   wash of the palette (see "The six white pages" below).
 
    Two tokens carry the whole dark/light difference, because every component
    rule below is written once:
@@ -56,7 +63,7 @@
    Contrast is a build constraint, not a review note, and it is enforced by
    test/smoke.js rather than trusted to this comment. Every text pair clears
    4.5:1 against the page, the card surface, the elevated fill, the table band
-   *and* the selected-row tint — 35 pairs per palette, in all twelve moods. The
+   *and* the selected-row tint — 35 pairs per palette, in all eighteen moods. The
    accent is also printed on those same fills as text (`.turn-action.primary`),
    so it is fitted against the tint too. Tertiary metadata is additionally fitted
    against the ambient blob at its brightest, which is the pair that actually
@@ -190,6 +197,11 @@
      no request and never scales with the window. */
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E");
   --grain-opacity: 0.05;
+  /* the grid: the stage has a floor. One 40px cell at 1.6% ink, drawn with a
+     gradient rather than a background image so it stays crisp on any DPI. It is
+     a token because the white pages set it to 0 — a white ground is the one
+     place a grid is a visible ruling rather than a texture. */
+  --grid-opacity: 0.016;
   /* the vignette is polarity-aware for the same reason the ambient budget is:
      on a dark stage it deepens the corners (and only helps light text), while
      on a light page a dark wash would eat dark text's contrast, so it is a
@@ -207,6 +219,11 @@
      page turn into a highlighter), so the light block dials them down hard. */
   --halo-a: 24%;
   --halo-b: 14%;
+
+  /* the drifting blobs: the light that falls on the pane behind the chrome.
+     --pane-bloom is the sidebar header's own accent tint, a token because the
+     white pages switch it off — a coloured bloom on a white pane is a stain. */
+  --pane-bloom: 20%;
 
   /* motion: one decelerating curve and one overshoot, used by everything that
      moves. The overshoot is reserved for controls that answer a press. */
@@ -879,10 +896,338 @@
 }
 
 /* ---------------------------------------------------------------------------
+   The six white pages.
+
+   A different question from the pigmented moods above. Those are paper with a
+   hue in it, and they are pleasant to read but never plain; this group is the
+   page most people mean when they ask for "light mode" — a pure #FFFFFF ground
+   with the colour carried entirely by the accent, so the palette shows up in
+   the buttons, the icons, the selected row, the menus and the chips, and
+   nowhere in the paper.
+
+   Keeping the ground at #FFFFFF has a cost that the pigmented moods do not
+   pay, and it is paid in the surface tokens rather than in the ink: on white,
+   a card cannot be lighter than the page, so --elevated/--code/--table-head
+   carry a faint wash of the palette's hue (5-8% chroma at L 0.96-0.98) instead
+   of a step up in lightness. That is why every palette here keeps a 1.05-1.16
+   separation between --page and --elevated while the page stays at pure white:
+   the wash is what makes a card read as a card, and a grey one would fight the
+   accent it sits next to.
+
+   The accents are therefore *deep* steps of each hue, exactly as the pigmented
+   light moods: white ink on the primary gradient, and 4.5:1 as text on the
+   wash. The ambient blobs drop to 0.08/0.05 — on white, a stronger blob is a
+   stain rather than light, and tertiary metadata sits on the page with no
+   opaque fill between it and the blob.
+
+   The set is deliberately six *unrelated* hues rather than six families: the
+   point of a white page is that the accent is the only colour, so a reader
+   choosing between them is choosing an ink, not a room.
+--------------------------------------------------------------------------- */
+
+/* paper: the violet of the default stage, printed on white. The neutral
+   starting point of the group. */
+:root[data-theme="paper"] {
+  --page: #ffffff;
+  --surface: #fcfcfe;
+  --elevated: #f3efff;
+  --code: #f8f5ff;
+  --table-head: #f1ecff;
+  --border: #d8d2ea;
+  --border-strong: #9d94bd;
+
+  --text: #14111f;
+  --text-2: #46405a;
+  --text-3: #4c4660;
+
+  --accent: #5a21cf;
+  --accent-hover: #4715ab;
+  --accent-ink: #ffffff;
+  --accent-text: #5a21cf;
+  --accent-tint: #eae4fd;
+  --accent-tint-border: #8b5cf6;
+  --focus: #5a21cf;
+
+  --grad-a: #6124dd;
+  --grad-b: #5a21cf;
+  --grad-c: #a6056d;
+  --te-title-2: #3c3552;
+  --glow: rgba(90, 33, 207, 0.28);
+  --glow-2: rgba(166, 5, 109, 0.18);
+  --ambient-1: rgba(90, 33, 207, 0.08);
+  --ambient-2: rgba(166, 5, 109, 0.05);
+  --inset-line: rgba(255, 255, 255, 0.95);
+
+  --success: #025f3d;
+  --success-tint: #c1f4d8;
+  --warning: #754a01;
+  --warning-tint: #ffe1bd;
+  --danger: #a60424;
+  --danger-tint: #ffdddb;
+
+  --shadow-sm: 0 1px 2px hsl(258 40% 30% / 0.08);
+  --shadow-md: 0 4px 16px hsl(258 40% 30% / 0.12);
+  --shadow-lg: 0 18px 48px hsl(258 40% 30% / 0.2);
+  --shadow-glow: 0 20px 60px var(--glow);
+  --overlay: rgba(60, 52, 86, 0.34);
+  --scrollbar: #b6a8e2;
+  color-scheme: light;
+}
+
+/* frost: cobalt ink on white. The cool blue of the group, and the one closest
+   to a "developer tool" blue without turning the chrome into a link. */
+:root[data-theme="frost"] {
+  --page: #ffffff;
+  --surface: #fcfdff;
+  --elevated: #eef3fe;
+  --code: #f5f8ff;
+  --table-head: #ebf1fe;
+  --border: #d2daea;
+  --border-strong: #93a1bd;
+
+  --text: #0f1524;
+  --text-2: #3f4859;
+  --text-3: #464f61;
+
+  --accent: #1b4dc4;
+  --accent-hover: #153ea3;
+  --accent-ink: #ffffff;
+  --accent-text: #1b4dc4;
+  --accent-tint: #e2eafd;
+  --accent-tint-border: #4f7ff0;
+  --focus: #1b4dc4;
+
+  --grad-a: #1f55d6;
+  --grad-b: #1b4dc4;
+  --grad-c: #6d28d9;
+  --te-title-2: #364154;
+  --glow: rgba(27, 77, 196, 0.28);
+  --glow-2: rgba(109, 40, 217, 0.18);
+  --ambient-1: rgba(27, 77, 196, 0.08);
+  --ambient-2: rgba(109, 40, 217, 0.05);
+  --inset-line: rgba(255, 255, 255, 0.95);
+
+  --success: #025f3d;
+  --success-tint: #c1f4d8;
+  --warning: #754a01;
+  --warning-tint: #ffe1bd;
+  --danger: #a60424;
+  --danger-tint: #ffdddb;
+
+  --shadow-sm: 0 1px 2px hsl(215 40% 30% / 0.08);
+  --shadow-md: 0 4px 16px hsl(215 40% 30% / 0.12);
+  --shadow-lg: 0 18px 48px hsl(215 40% 30% / 0.2);
+  --shadow-glow: 0 20px 60px var(--glow);
+  --overlay: rgba(30, 44, 74, 0.34);
+  --scrollbar: #9db0d8;
+  color-scheme: light;
+}
+
+/* mint: emerald ink on white. Success moves to teal for the same reason it
+   does in `sage` — a green "done" printed in the page's own accent says
+   nothing. */
+:root[data-theme="mint"] {
+  --page: #ffffff;
+  --surface: #fbfefc;
+  --elevated: #ecf8f2;
+  --code: #f4fbf8;
+  --table-head: #e9f6ef;
+  --border: #cfe3da;
+  --border-strong: #8fa99f;
+
+  --text: #0c1a14;
+  --text-2: #3a4a42;
+  --text-3: #404f47;
+
+  --accent: #046b4f;
+  --accent-hover: #02543e;
+  --accent-ink: #ffffff;
+  --accent-text: #046b4f;
+  --accent-tint: #dcf4e8;
+  --accent-tint-border: #0e9b74;
+  --focus: #046b4f;
+
+  --grad-a: #05775a;
+  --grad-b: #046b4f;
+  --grad-c: #026069;
+  --te-title-2: #2f4238;
+  --glow: rgba(4, 107, 79, 0.28);
+  --glow-2: rgba(2, 96, 105, 0.18);
+  --ambient-1: rgba(4, 107, 79, 0.08);
+  --ambient-2: rgba(2, 96, 105, 0.05);
+  --inset-line: rgba(255, 255, 255, 0.95);
+
+  --success: #026069;
+  --success-tint: #b3f3fb;
+  --warning: #754a01;
+  --warning-tint: #ffe1bd;
+  --danger: #a60424;
+  --danger-tint: #ffdddb;
+
+  --shadow-sm: 0 1px 2px hsl(150 30% 25% / 0.08);
+  --shadow-md: 0 4px 16px hsl(150 30% 25% / 0.12);
+  --shadow-lg: 0 18px 48px hsl(150 30% 25% / 0.2);
+  --shadow-glow: 0 20px 60px var(--glow);
+  --overlay: rgba(18, 46, 38, 0.34);
+  --scrollbar: #93bdae;
+  color-scheme: light;
+}
+
+/* ochre: burnt amber ink on a warm white. The warm half of the group; the
+   wash on the fills is the only place the page is not neutral, which is what
+   keeps a white ground from reading as a grey one next to the other five. */
+:root[data-theme="ochre"] {
+  --page: #ffffff;
+  --surface: #fefdfb;
+  --elevated: #fdf7ef;
+  --code: #fffaf4;
+  --table-head: #fdf1e3;
+  --border: #e7d9c6;
+  --border-strong: #b39b7d;
+
+  --text: #1c130a;
+  --text-2: #4e3f2e;
+  --text-3: #544433;
+
+  --accent: #8f4200;
+  --accent-hover: #743500;
+  --accent-ink: #ffffff;
+  --accent-text: #8f4200;
+  --accent-tint: #fdeedd;
+  --accent-tint-border: #d08014;
+  --focus: #8f4200;
+
+  --grad-a: #9a4701;
+  --grad-b: #8f4200;
+  --grad-c: #8b1a6b;
+  --te-title-2: #4a3a28;
+  --glow: rgba(143, 66, 0, 0.28);
+  --glow-2: rgba(139, 26, 107, 0.18);
+  --ambient-1: rgba(143, 66, 0, 0.08);
+  --ambient-2: rgba(139, 26, 107, 0.05);
+  --inset-line: rgba(255, 255, 255, 0.95);
+
+  --success: #025f3d;
+  --success-tint: #c1f4d8;
+  --warning: #754a01;
+  --warning-tint: #ffe1bd;
+  --danger: #a60424;
+  --danger-tint: #ffdddb;
+
+  --shadow-sm: 0 1px 2px hsl(30 35% 25% / 0.08);
+  --shadow-md: 0 4px 16px hsl(30 35% 25% / 0.12);
+  --shadow-lg: 0 18px 48px hsl(30 35% 25% / 0.2);
+  --shadow-glow: 0 20px 60px var(--glow);
+  --overlay: rgba(74, 56, 36, 0.34);
+  --scrollbar: #d2b48c;
+  color-scheme: light;
+}
+
+/* blush: crimson ink on white. Rose without the pink page — the accent is
+   what the reader sees, and the fills keep only a trace of it. */
+:root[data-theme="blush"] {
+  --page: #ffffff;
+  --surface: #fefcfd;
+  --elevated: #fdeef1;
+  --code: #fef6f8;
+  --table-head: #fcebf0;
+  --border: #ead2d9;
+  --border-strong: #bb93a0;
+
+  --text: #1f0d12;
+  --text-2: #54313a;
+  --text-3: #59363f;
+
+  --accent: #b00e3a;
+  --accent-hover: #8f0a2e;
+  --accent-ink: #ffffff;
+  --accent-text: #b00e3a;
+  --accent-tint: #ffe4ea;
+  --accent-tint-border: #e0476f;
+  --focus: #b00e3a;
+
+  --grad-a: #bd1040;
+  --grad-b: #b00e3a;
+  --grad-c: #7c3aed;
+  --te-title-2: #4a2a33;
+  --glow: rgba(176, 14, 58, 0.28);
+  --glow-2: rgba(124, 58, 237, 0.18);
+  --ambient-1: rgba(176, 14, 58, 0.08);
+  --ambient-2: rgba(124, 58, 237, 0.05);
+  --inset-line: rgba(255, 255, 255, 0.95);
+
+  --success: #025f3d;
+  --success-tint: #c1f4d8;
+  --warning: #754a01;
+  --warning-tint: #ffe1bd;
+  --danger: #a60424;
+  --danger-tint: #ffdddb;
+
+  --shadow-sm: 0 1px 2px hsl(340 30% 28% / 0.08);
+  --shadow-md: 0 4px 16px hsl(340 30% 28% / 0.12);
+  --shadow-lg: 0 18px 48px hsl(340 30% 28% / 0.2);
+  --shadow-glow: 0 20px 60px var(--glow);
+  --overlay: rgba(78, 30, 42, 0.34);
+  --scrollbar: #d4a3af;
+  color-scheme: light;
+}
+
+/* slate: graphite ink on white. The one mood with no hue of its own — its
+   accent is the page's text colour, so the UI is monochrome except for the
+   second gradient stop, which is what stops "monochrome" from meaning "grey
+   chrome on grey chrome". */
+:root[data-theme="slate"] {
+  --page: #ffffff;
+  --surface: #fdfdff;
+  --elevated: #f1f3f8;
+  --code: #f7f8fb;
+  --table-head: #edf0f6;
+  --border: #d9dde7;
+  --border-strong: #9ba3b5;
+
+  --text: #12141b;
+  --text-2: #454b5c;
+  --text-3: #4b5163;
+
+  --accent: #39435a;
+  --accent-hover: #2a3247;
+  --accent-ink: #ffffff;
+  --accent-text: #39435a;
+  --accent-tint: #e9ecf3;
+  --accent-tint-border: #7b849b;
+  --focus: #39435a;
+
+  --grad-a: #434e68;
+  --grad-b: #39435a;
+  --grad-c: #1d4ed8;
+  --te-title-2: #3a4053;
+  --glow: rgba(57, 67, 90, 0.26);
+  --glow-2: rgba(29, 78, 216, 0.16);
+  --ambient-1: rgba(57, 67, 90, 0.08);
+  --ambient-2: rgba(29, 78, 216, 0.05);
+  --inset-line: rgba(255, 255, 255, 0.95);
+
+  --success: #025f3d;
+  --success-tint: #c1f4d8;
+  --warning: #754a01;
+  --warning-tint: #ffe1bd;
+  --danger: #a60424;
+  --danger-tint: #ffdddb;
+
+  --shadow-sm: 0 1px 2px hsl(220 20% 25% / 0.08);
+  --shadow-md: 0 4px 16px hsl(220 20% 25% / 0.12);
+  --shadow-lg: 0 18px 48px hsl(220 20% 25% / 0.2);
+  --shadow-glow: 0 20px 60px var(--glow);
+  --overlay: rgba(30, 36, 50, 0.34);
+  --scrollbar: #a9b1c2;
+  color-scheme: light;
+}
+
+/* ---------------------------------------------------------------------------
    The glass in daylight.
 
    Only the material changes here — no page, ink or accent token is touched, so
-   the twelve palettes' contrast contracts are exactly the ones the test fits.
+   the palettes' contrast contracts are exactly the ones the test fits.
    Glass over paper behaves the other way round from glass over a dark stage: the
    pane is bright and the *underside* carries the shadow, so the two inset
    hairlines swap weights and the fill leans on white rather than on --surface.
@@ -894,7 +1239,13 @@
 :root[data-theme="mist"],
 :root[data-theme="bloom"],
 :root[data-theme="sage"],
-:root[data-theme="dawn"] {
+:root[data-theme="dawn"],
+:root[data-theme="paper"],
+:root[data-theme="frost"],
+:root[data-theme="mint"],
+:root[data-theme="ochre"],
+:root[data-theme="blush"],
+:root[data-theme="slate"] {
   --glass-fill: linear-gradient(
     158deg,
     color-mix(in oklab, var(--surface) 94%, transparent) 0%,
@@ -916,6 +1267,52 @@
   --aurora-blend: normal;
   --halo-a: 9%;
   --halo-b: 5%;
+}
+
+/* The white pages need a third step, because their ground is #FFFFFF: the
+   daylight glass above is mixed from --surface, and on a white palette that
+   makes the pane *invisible* — a white sheet on a white page, held apart only
+   by its hairline. Here the pane is --surface carried about a third of the way
+   toward the palette's own wash (--elevated, the token the white group tints),
+   which lands it on #f9f8fe for paper and #f6fcf9 for mint: enough that the
+   toolbar and the sidebar read as a pane laid on the page, far enough from the
+   wash itself that the page still reads as white rather than as pale violet.
+   The weight was picked by eye against the real app, not by taste in a comment:
+   a 90% wash made the chrome the coloured part of the screen, and a 26% one
+   left the pane as a hairline with nothing behind it.
+
+   The stage itself is switched off rather than dimmed. The group exists because
+   a reader asked for a white background, and every layer the other palettes use
+   to make a *stage* — the aurora, the grain, the 40px grid, the corner vignette,
+   the sidebar's accent bloom — is a colour wash over #FFFFFF, i.e. exactly the
+   thing they asked not to have. What is left is the page, the panes, and the
+   accent, which is where the colour belongs in this group. */
+:root[data-theme="paper"],
+:root[data-theme="frost"],
+:root[data-theme="mint"],
+:root[data-theme="ochre"],
+:root[data-theme="blush"],
+:root[data-theme="slate"] {
+  --glass-fill: linear-gradient(
+    158deg,
+    color-mix(in oklab, var(--surface) 88%, var(--elevated)) 0%,
+    color-mix(in oklab, var(--surface) 70%, var(--elevated)) 54%,
+    color-mix(in oklab, var(--surface) 82%, var(--elevated)) 100%
+  );
+  --glass-top: rgba(255, 255, 255, 0.98);
+  --glass-bottom: color-mix(in oklab, var(--border-strong) 22%, transparent);
+  --glass-shadow: 0 1px 2px rgba(30, 34, 48, 0.06), 0 26px 54px -32px rgba(30, 34, 48, 0.3);
+  --specular: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0) 52%);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 46%);
+  /* a flat white stage: no texture over the paper, no light on it, no floor
+     ruled across it. These are the four tokens the stage reads. */
+  --grain-opacity: 0;
+  --grid-opacity: 0;
+  --vignette: none;
+  --aurora-opacity: 0;
+  --halo-a: 4%;
+  --halo-b: 2%;
+  --pane-bloom: 0%;
 }
 
 /* ---------------------------------------------------------------------------
@@ -998,7 +1395,7 @@ body {
 
 /* selection is a solid accent plate: --accent-ink on --accent is one of the
    pairs the palette test already covers, so it cannot drift below the floor in
-   any of the twelve moods */
+   any of the eighteen moods */
 ::selection {
   background: var(--accent);
   color: var(--accent-ink);
@@ -1157,7 +1554,8 @@ body::after {
    gradient rather than a background image so it stays crisp on any DPI. It is
    deliberately fainter than it looks like it should be: a two-axis grid behind
    text is the loudest thing on a page at 3% and the first thing to read as
-   template, so it stays a texture you notice only if you look for it. */
+   template, so it stays a texture you notice only if you look for it. The
+   strength is a token so the white pages can switch the floor off. */
 #main::after {
   content: "";
   position: fixed; inset: 0; z-index: 0; pointer-events: none;
@@ -1165,7 +1563,7 @@ body::after {
     linear-gradient(to right, var(--text) 1px, transparent 1px),
     linear-gradient(to bottom, var(--text) 1px, transparent 1px);
   background-size: 40px 40px;
-  opacity: 0.016;
+  opacity: var(--grid-opacity);
   /* fade the floor out toward the middle, so the grid frames the stage instead
      of ruling lines through the text being read */
   mask-image: radial-gradient(ellipse 90% 80% at 50% 45%, transparent 25%, #000 78%);
@@ -1304,7 +1702,7 @@ button:disabled { opacity: 0.4; cursor: default; transform: none; }
      overlay, so it can never sit in front of the logo or the filter. */
   background:
     radial-gradient(120% 52% at 14% -10%,
-      color-mix(in oklab, var(--accent) 20%, transparent),
+      color-mix(in oklab, var(--accent) var(--pane-bloom), transparent),
       transparent 64%),
     var(--glass-fill);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
@@ -1748,7 +2146,7 @@ button:disabled { opacity: 0.4; cursor: default; transform: none; }
 .picker-item .picker-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* theme menu: each row previews its own page, panel and accent, so the moods
-   read apart at a glance instead of as one list of words. Twelve rows do not
+   read apart at a glance instead of as one list of words. Eighteen rows do not
    fit a phone screen at once, so the menu scrolls to a bounded height instead
    of running off the bottom of a short window. */
 #theme-menu { min-width: 220px; max-height: min(60vh, 480px); }
@@ -1778,6 +2176,14 @@ button:disabled { opacity: 0.4; cursor: default; transform: none; }
 .swatch-bloom { --sw-page: #febc9f; --sw-panel: #fffdfc; --sw-accent: #8e3801; --sw-accent-2: #772e00; }
 .swatch-sage { --sw-page: #98e0bc; --sw-panel: #fbfefd; --sw-accent: #026242; --sw-accent-2: #005135; }
 .swatch-dawn { --sw-page: #e6d9fb; --sw-panel: #fdfcff; --sw-accent: #8a5200; --sw-accent-2: #a3125f; }
+/* the white group: the page half of the swatch is pure white, so the preview
+   reads as "a white page with this ink" rather than as another tinted mood */
+.swatch-paper { --sw-page: #ffffff; --sw-panel: #f3efff; --sw-accent: #5a21cf; --sw-accent-2: #a6056d; }
+.swatch-frost { --sw-page: #ffffff; --sw-panel: #eef3fe; --sw-accent: #1b4dc4; --sw-accent-2: #6d28d9; }
+.swatch-mint { --sw-page: #ffffff; --sw-panel: #ecf8f2; --sw-accent: #046b4f; --sw-accent-2: #026069; }
+.swatch-ochre { --sw-page: #ffffff; --sw-panel: #fdf7ef; --sw-accent: #8f4200; --sw-accent-2: #8b1a6b; }
+.swatch-blush { --sw-page: #ffffff; --sw-panel: #fdeef1; --sw-accent: #b00e3a; --sw-accent-2: #7c3aed; }
+.swatch-slate { --sw-page: #ffffff; --sw-panel: #f1f3f8; --sw-accent: #39435a; --sw-accent-2: #1d4ed8; }
 .theme-item .theme-name { flex: 1 1 auto; min-width: 0; text-transform: capitalize; }
 /* the row carries its palette's light in the swatch; the tick repeats that
    swatch accent so the chosen mood is identifiable by hue, not only by the
@@ -2396,7 +2802,7 @@ details.skill-def[open] > summary { margin-bottom: 6px; }
 .assistant-text p { margin: 0 0 8px; }
 .assistant-text p:last-child { margin-bottom: 0; }
 /* Links in rendered Markdown. No rule existed, so every link fell back to the
-   UA default — browser blue, which is not in any of the six palettes. The
+   UA default — browser blue, which is not in any of the palettes. The
    accent-as-text token is the one that was contrast-checked against a surface.
    A file:// link is styled as an action rather than a destination, because the
    click copies the path instead of navigating (see the handler in app.js). */
@@ -2857,7 +3263,7 @@ details.item-thinking > .item-thinking-body { white-space: pre-wrap; }
 }
 /* The kind chip on a tool row. The glyph is stroked in `currentColor`, so the
    hue comes from the `.kind-*` class and the tint behind it is mixed from that
-   same hue — no per-kind hex, and all twelve palettes supply the four hues.
+   same hue — no per-kind hex, and all eighteen palettes supply the four hues.
    Shape and hue both encode the kind; the tool name beside it stays the
    accessible label, so a grayscale or color-blind reader loses nothing. */
 .tc-icon {

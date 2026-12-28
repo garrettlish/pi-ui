@@ -1203,6 +1203,47 @@ try {
     check(`the ${name} palette clears 4.5:1 on every text pair`, weak.length === 0, weak.join("; "));
   }
 
+  // The White group is a promise about the *ground*, not only about contrast:
+  // the reader who picks it asked for a white background, so every one of the
+  // six has to paint #FFFFFF and switch the stage off. The stage layers are
+  // tokens (aurora, grain, grid, vignette, the sidebar's accent bloom) precisely
+  // so this can be asserted from the file rather than trusted to a screenshot —
+  // a wash over #FFFFFF is the one thing this group cannot have.
+  const WHITE_THEMES = ["paper", "frost", "mint", "ochre", "blush", "slate"];
+  const palettes = new Map(paletteBlocks(css));
+  for (const name of WHITE_THEMES) {
+    const tokens = palettes.get(name);
+    check(`the ${name} palette paints a pure white page`, tokens?.["--page"] === "#ffffff", tokens?.["--page"]);
+  }
+  // one block turns the stage off for the whole group, and it has to name all
+  // six: a palette left out of the selector list keeps a glow on white paper.
+  // The block is found by its content rather than by its position, so the check
+  // survives a comment or a rule being inserted above it.
+  const flatStage = [...css.matchAll(/([^{}]+)\{([^{}]*--aurora-opacity: 0;[^{}]*)\}/g)].pop();
+  check(
+    "the White group switches the stage off",
+    ["--aurora-opacity: 0;", "--grain-opacity: 0;", "--grid-opacity: 0;", "--vignette: none;"].every((t) =>
+      (flatStage?.[2] || "").includes(t)
+    ),
+    "a wash over #FFFFFF is exactly what the group exists to avoid"
+  );
+  check(
+    "every white page shares that stage-off block",
+    WHITE_THEMES.every((n) => (flatStage?.[1] || "").includes(`:root[data-theme="${n}"]`)),
+    (flatStage?.[1] || "").trim().slice(0, 120)
+  );
+  // app.js, the picker and the pre-paint copy in index.html have to agree on the
+  // group, or a saved white palette lands on a dark stage for one frame (or the
+  // menu offers a name the document attribute does not style). The swatch class
+  // is built from the name, so style.css is where each one has to exist.
+  check(
+    "app.js, the picker and index.html agree on the White group",
+    WHITE_THEMES.every(
+      (n) => appJs.includes(`"${n}"`) && html.includes(`"${n}"`) && css.includes(`.swatch-${n}`)
+    )
+  );
+  check("the picker has a White group of its own", appJs.includes('["White", WHITE_THEMES]'));
+
   // A nested list is structure, not decoration: "rule, then its two sub-rules"
   // flattened into three siblings reads as three peers. Every saved session
   // contains such a list, so the renderer has to keep the indent, and an
