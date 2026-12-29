@@ -4522,7 +4522,12 @@ textarea:focus-visible,
    and the rounded corner instead of fading out inside it.
 --------------------------------------------------------------------------- */
 @media (min-width: 901px) {
-  #app { padding: 10px; gap: 10px; }
+  /* the outer padding and the gap are separate numbers: the gutter to the
+     window edge stays 10px so the panes still read as floating, while the gap
+     between them is 3px. The resizer sits between the two panes at width 0, so
+     its flex gap counts twice — 3px here is the measured 6px of stage between
+     the sidebar's right edge and the reading pane's left border. */
+  #app { padding: 10px; gap: 3px; }
 
   #resizer { width: 0; background: transparent; }
   #resizer::before { left: -5px; right: -5px; }
